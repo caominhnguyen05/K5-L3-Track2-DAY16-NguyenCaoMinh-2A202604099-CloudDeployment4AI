@@ -4,7 +4,7 @@ load_lab_owner() {
   local receipt=$1 command=$2 token
   if [[ ! -f $receipt && $command == deploy ]]; then
     mkdir -p "$(dirname "$receipt")"
-    token=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+    token=$("$(command -v python3 || command -v python)" -c 'import uuid; print(uuid.uuid4().hex)')
     if ! (umask 077; set -o noclobber; printf '%s\n' "$token" > "$receipt") 2>/dev/null; then
       [[ -f $receipt ]] || { echo "Cannot save the lab receipt." >&2; return 1; }
     fi

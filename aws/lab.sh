@@ -18,7 +18,7 @@ key_input=''
 [[ $region =~ ^[a-z0-9-]+$ ]] || { echo "Invalid AWS_REGION." >&2; exit 2; }
 
 if [[ $action == deploy || $action == deploy-tf || $action == create-secret ]]; then
-  settings=$(python3 "$root/app/read_key.py" "$env_file" --settings)
+  settings=$(python "$root/app/read_key.py" "$env_file" --settings)
   read -r provider model <<< "$settings"
   if [[ $provider == openrouter && -z $key_arn ]]; then
     key_arn=${AWS_OPENROUTER_SECRET_ARN:-}
@@ -66,8 +66,10 @@ apply_stack() {
   if [[ -n ${AWS_CLOUDFORMATION_ROLE_ARN:-} ]]; then
     role_flags=(--role-arn "$AWS_CLOUDFORMATION_ROLE_ARN")
   fi
+  local template=$root/aws/infra.yaml
+  if command -v cygpath >/dev/null 2>&1; then template=$(cygpath -m "$template"); fi
   if [[ $# == 0 ]]; then
-    aw cloudformation create-stack --stack-name "$name" --template-body "file://$root/aws/infra.yaml" \
+    aw cloudformation create-stack --stack-name "$name" --template-body "file://$template" \
       --capabilities CAPABILITY_IAM --tags "Key=course,Value=day16" "Key=day16_owner,Value=$owner" \
       "${role_flags[@]+"${role_flags[@]}"}" --parameters "ParameterKey=StudentCidr,ParameterValue=$student_cidr"
     aw cloudformation wait stack-create-complete --stack-name "$name"
@@ -200,16 +202,20 @@ case "$action" in
     umask 077
     key_input=$(mktemp)
     trap 'rm -f "$key_input"' EXIT
-    python3 "$root/app/read_key.py" "$env_file" > "$key_input"
+    python "$root/app/read_key.py" "$env_file" > "$key_input"
+    key_input_path=$key_input
+    # Git Bash on Windows: aws.exe cannot read /tmp/... inside a file:// URL.
+    if command -v cygpath >/dev/null 2>&1; then key_input_path=$(cygpath -m "$key_input"); fi
     aw secretsmanager create-secret --name "day16/$name/llm-api-key/$provider" \
-      --secret-string "file://$key_input" --tags Key=course,Value=day16 --query ARN --output text
+      --secret-string "file://$key_input_path" --tags Key=course,Value=day16 --query ARN --output text
     ;;
   endpoint) endpoint ;;
   verify)
     url=$(endpoint)
-    DAY16_SERVICE_URL="$url" python3 "$root/app/smoke.py"
+    DAY16_SERVICE_URL="$url" python "$root/app/smoke.py"
     ;;
-  logs) aw logs tail "/ecs/$name" --since 30m ;;
+  # MSYS_NO_PATHCONV stops Git Bash from rewriting /ecs/... into a Windows path.
+  logs) MSYS_NO_PATHCONV=1 aws --region "$region" logs tail "/ecs/$name" --since 30m ;;
   destroy)
     load_cli_state
     state=$(stack_state)
